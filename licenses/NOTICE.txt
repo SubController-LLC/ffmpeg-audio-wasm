@@ -1,0 +1,30 @@
+Audio-only FFmpeg WebAssembly core
+
+1. FFmpeg (LGPL-2.1-or-later)
+   - Upstream project: FFmpeg (https://ffmpeg.org/)
+   - Pinned upstream source: FFmpeg n5.1.4
+     https://github.com/FFmpeg/FFmpeg/tree/4729204c17f756e186d622060088371d10b34f7e
+   - License: GNU Lesser General Public License, version 2.1 or later (LGPL-2.1-or-later)
+     https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+     Official FFmpeg license file at the pinned commit:
+     https://github.com/FFmpeg/FFmpeg/blob/4729204c17f756e186d622060088371d10b34f7e/COPYING.LGPLv2.1
+   - Build configuration: Configured with `--disable-everything`, no `--enable-gpl`,
+     no `--enable-nonfree`, and no external third-party codec or filter libraries.
+     The build profile selects audio decoders, containers, filters and WAV output.
+   - Replaceability & corresponding source: The compiled core is loaded at runtime
+     as a standalone WebAssembly module (`ffmpeg-core.esm.js` + `ffmpeg-core.wasm`).
+     The complete build script and pinned toolchain are in build.sh at the project root. The script identifies and fetches both source
+     archives by commit. Run it with the container and output path named there.
+     A copy of the FFmpeg license accompanies this notice (COPYING.LGPLv2.1).
+
+2. ffmpeg.wasm (MIT License)
+   - Upstream project: ffmpeg.wasm (https://github.com/ffmpegwasm/ffmpeg.wasm)
+   - Pinned upstream source (core@0.12.10 commit):
+     https://github.com/ffmpegwasm/ffmpeg.wasm/tree/71aa99d37c02a7b4c435275ca9ef50e612f6efa1
+   - Runtime wrapper packages: `@ffmpeg/ffmpeg` and `@ffmpeg/util`
+   - License: MIT License (see LICENSE-FFMPEG-WASM.txt in this directory).
+
+3. Built-in libebur128 (MIT License)
+   - FFmpeg's `loudnorm` audio filter incorporates FFmpeg's internal port of
+     libebur128 (Copyright (c) 2011 Jan Kokemüller), distributed under the MIT
+     License within the FFmpeg n5.1.4 source tree (`libavfilter/ebur128.c`).
