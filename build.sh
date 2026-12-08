@@ -28,6 +28,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly PROFILES_SCRIPT="${SCRIPT_DIR}/profiles.mjs"
+readonly VERIFY_CONFIGURE_SCRIPT="${SCRIPT_DIR}/src/verify-configure.mjs"
 
 # Pinned upstream commits
 readonly FFMPEG_WASM_COMMIT="71aa99d37c02a7b4c435275ca9ef50e612f6efa1"
@@ -468,28 +469,17 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
 cd "$FFMPEG_DIR"
 
-echo "==> Configuring FFmpeg (profile: ${PROFILE_LABEL}, audio-only native LGPL, single-threaded)..."
+echo "==> Configuring FFmpeg (${PROFILE_LABEL}, audio-only native LGPL, single-threaded)..."
 emconfigure ./configure "${FFMPEG_CONF_FLAGS[@]}"
 
-# configure can exit successfully when a requested filter has missing dependencies.
-for flag in "${PROFILE_FLAGS[@]}"; do
-  case "$flag" in
-    # configure adds these endpoints directly to libavfilter/filter_list.c.
-    --enable-filter=abuffer|--enable-filter=abuffersink)
-      symbol=ff_asrc_abuffer
-      [[ "$flag" == --enable-filter=abuffersink ]] && symbol=ff_asink_abuffer
-      grep -qw "$symbol" libavfilter/filter_list.c || { echo "Missing endpoint $symbol" >&2; exit 1; }
-      ;;
-    --enable-filter=*)
-      filter_name="${flag#*=}"
-      macro_name="$(printf '%s' "$filter_name" | tr '[:lower:]' '[:upper:]')"
-      if ! grep -Eq "^#define CONFIG_${macro_name}_FILTER 1$" config.h config_components.h 2>/dev/null; then
-        echo "Error: FFmpeg configure did not enable requested filter '$filter_name'." >&2
-        exit 1
-      fi
-      ;;
-  esac
-done
+# FFmpeg configure can exit 0 even when a requested component is unavailable or disabled.
+# Verify every requested protocol, demuxer, muxer, encoder, decoder, parser, and filter.
+if [[ ! -f "$VERIFY_CONFIGURE_SCRIPT" ]]; then
+  echo "Error: missing configure verification script at ${VERIFY_CONFIGURE_SCRIPT}." >&2
+  exit 1
+fi
+echo "==> Verifying requested components in config_components.h / config.h..."
+node "$VERIFY_CONFIGURE_SCRIPT" "$FFMPEG_DIR" "${PROFILE_FLAGS[@]}"
 
 echo "==> Building FFmpeg static libraries with -j${JOBS}..."
 emmake make -j"$JOBS"

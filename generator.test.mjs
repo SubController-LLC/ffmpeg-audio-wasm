@@ -10,6 +10,7 @@ import { BROAD_DEFAULT_DEMUXERS, COMPONENT_CATEGORIES, TOOLCHAIN } from './src/c
 import { PROFILES } from './profiles.mjs';
 import { createPlan, validatePlan, writePlanArtifacts } from './src/planner.mjs';
 import { parseFilterGraph, scanSourceText } from './src/scanner.mjs';
+import { verifyConfiguredComponents } from './src/verify-configure.mjs';
 
 const REPO_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const CLI_BIN = path.join(REPO_ROOT, 'bin', 'ffmpeg-audio-wasm.mjs');
@@ -676,6 +677,104 @@ test('never executes project code, refuses to overwrite user dirs, and blocks si
   assert.match(dynPlanRes.stderr, /unresolved-dynamic-arg/);
   assert.match(dynPlanRes.stderr, /unresolved-dynamic-filter/);
   assert.equal(fs.existsSync(dynOut), false);
+});
+
+test('verify-configure checks all requested named components against config_components.h and config.h', (t) => {
+  const buildDir = makeTempDir('ffmpeg-cfg-verify-');
+  t.after(() => fs.rmSync(buildDir, { recursive: true, force: true }));
+
+  const verifyScript = path.join(REPO_ROOT, 'src', 'verify-configure.mjs');
+
+  writeTree(buildDir, {
+    'config.h': `
+      #define CONFIG_AVFILTER 1
+      #define CONFIG_FILE_PROTOCOL 1
+      #define CONFIG_PIPE_PROTOCOL 1
+    `,
+    'config_components.h': `
+      #define CONFIG_MOV_DEMUXER 1
+      #define CONFIG_WAV_MUXER 1
+      #define CONFIG_PCM_S16LE_ENCODER 1
+      #define CONFIG_AAC_DECODER 1
+      #define CONFIG_PCM_S16LE_DECODER 1
+      #define CONFIG_AAC_PARSER 1
+      #define CONFIG_AECHO_FILTER 1
+      #define CONFIG_ARESAMPLE_FILTER 1
+      #define CONFIG_DISABLED_DSP_FILTER 0
+      #define CONFIG_FLAC_ENCODER 0
+    `,
+    'libavfilter/filter_list.c': `
+      static const AVFilter * const filter_list[] = {
+        &ff_af_aecho,
+        &ff_af_aresample,
+        &ff_asrc_abuffer,
+        &ff_asink_abuffer,
+        NULL
+      };
+    `,
+  });
+
+  const okFlags = [
+    '--enable-protocol=file',
+    '--enable-protocol=pipe',
+    '--enable-demuxer=mov',
+    '--enable-muxer=wav',
+    '--enable-encoder=pcm_s16le',
+    '--enable-decoder=pcm_*',
+    '--enable-decoder=aac',
+    '--enable-parser=aac',
+    '--enable-filter=abuffer',
+    '--enable-filter=abuffersink',
+    '--enable-filter=aresample',
+    '--enable-filter=aecho',
+  ];
+
+  // Positive check: API & CLI exit 0 when all requested components are enabled
+  const okResult = verifyConfiguredComponents(buildDir, okFlags);
+  assert.equal(okResult.ok, true);
+  assert.equal(okResult.verifiedCount, okFlags.length);
+  assert.equal(okResult.failures.length, 0);
+
+  const cliOk = spawnSync('node', [verifyScript, buildDir, ...okFlags], { encoding: 'utf8' });
+  assert.equal(cliOk.status, 0);
+  assert.match(cliOk.stdout, /Verified all 12 requested FFmpeg component/);
+
+  // Negative check: catches disabled (=0), unknown/missing, and unmatched wildcard components
+  const badFlags = [
+    ...okFlags,
+    '--enable-filter=disabled_dsp',
+    '--enable-encoder=flac',
+    '--enable-filter=nonexistent_filter',
+    '--enable-demuxer=nonexistent_demuxer',
+    '--enable-decoder=adpcm_*',
+  ];
+  const badResult = verifyConfiguredComponents(buildDir, badFlags);
+  assert.equal(badResult.ok, false);
+  const failedKeys = badResult.failures.map((f) => `${f.type}:${f.name}`).sort();
+  assert.deepEqual(failedKeys, [
+    'decoder:adpcm_*',
+    'demuxer:nonexistent_demuxer',
+    'encoder:flac',
+    'filter:disabled_dsp',
+    'filter:nonexistent_filter',
+  ]);
+
+  const cliFail = spawnSync('node', [verifyScript, buildDir, ...badFlags], { encoding: 'utf8' });
+  assert.equal(cliFail.status, 1);
+  assert.match(cliFail.stderr, /CONFIG_DISABLED_DSP_FILTER is 0/);
+  assert.match(cliFail.stderr, /CONFIG_FLAC_ENCODER is 0/);
+  assert.match(cliFail.stderr, /CONFIG_NONEXISTENT_FILTER_FILTER not found/);
+  assert.match(cliFail.stderr, /CONFIG_NONEXISTENT_DEMUXER_DEMUXER not found/);
+  assert.match(cliFail.stderr, /decoder:adpcm_\*/);
+
+  // Built-in buffer filter fails if filter_list.c lacks ff_asink_abuffer
+  fs.writeFileSync(
+    path.join(buildDir, 'libavfilter', 'filter_list.c'),
+    'static const AVFilter * const filter_list[] = { &ff_asrc_abuffer, NULL };\n',
+  );
+  const missingSink = verifyConfiguredComponents(buildDir, ['--enable-filter=abuffersink']);
+  assert.equal(missingSink.ok, false);
+  assert.match(missingSink.failures[0].reason, /ff_asink_abuffer/);
 });
 
 test('both playable examples derive their own demuxer and effect from application code', () => {
