@@ -1,6 +1,6 @@
 {
   "name": "@subcontroller/ffmpeg-audio-wasm",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Audio-only FFmpeg WebAssembly core for browser workers, with decoding, filters and PCM WAV output",
   "author": "SubController LLC",
   "license": "LGPL-2.1-or-later",
@@ -30,5 +30,11 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "keywords": ["ffmpeg", "webassembly", "wasm", "audio", "browser"]
+  "keywords": [
+    "ffmpeg",
+    "webassembly",
+    "wasm",
+    "audio",
+    "browser"
+  ]
 }

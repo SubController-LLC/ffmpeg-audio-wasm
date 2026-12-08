@@ -10,7 +10,7 @@ The JavaScript and Wasm together take **1.53 MB at Brotli quality 9**. The origi
 npm install @subcontroller/ffmpeg-audio-wasm
 ```
 
-To install the tagged GitHub version directly, run `npm install github:SubController-LLC/ffmpeg-audio-wasm#v0.1.0`.
+To install the tagged GitHub version directly, run `npm install github:SubController-LLC/ffmpeg-audio-wasm#v0.2.0`.
 
 To use the core without a bundler, copy the installed worker and both runtime assets into your public directory:
 
