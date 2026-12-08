@@ -4,7 +4,24 @@ Extract the audio track from a phone video, convert a browser recording to WAV, 
 
 The JavaScript and Wasm together take **1.53 MB at Brotli quality 9**. The original general-purpose core measured 8.40 MB under the same compression settings. Actual network transfer depends on your server’s compression settings.
 
-## Use the prebuilt core
+## Install with npm
+
+```sh
+npm install @subcontroller/ffmpeg-audio-wasm
+```
+
+To install the tagged GitHub version directly, run `npm install github:SubController-LLC/ffmpeg-audio-wasm#v0.1.0`.
+
+To use the core without a bundler, copy the installed worker and both runtime assets into your public directory:
+
+```sh
+mkdir -p public/ffmpeg-audio
+cp -R node_modules/@subcontroller/ffmpeg-audio-wasm/{dist,example,licenses} public/ffmpeg-audio/
+```
+
+Create a module worker at `/ffmpeg-audio/example/convert-worker.js` and send it a browser File as shown below. Both core files are included in the npm package. Serve the Wasm with the MIME type `application/wasm` and enable Brotli on the server for smaller downloads.
+
+## Use the prebuilt core from a checkout
 
 Run `node unpack.mjs` with Node.js 18 or later. It verifies both assets and writes them to `dist/`. Serve this directory over HTTP alongside `example/`, with the Wasm served as `application/wasm`. The included worker extracts the first audio track and returns a mono 16 kHz PCM WAV.
 

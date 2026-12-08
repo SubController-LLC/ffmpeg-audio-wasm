@@ -1,0 +1,31 @@
+{
+  "name": "@subcontroller/ffmpeg-audio-wasm",
+  "version": "0.1.0",
+  "description": "Audio-only FFmpeg WebAssembly core for browser workers, with decoding, filters and PCM WAV output",
+  "author": "SubController LLC",
+  "license": "LGPL-2.1-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./dist/ffmpeg-core.esm.js",
+    "./ffmpeg-core.wasm": "./dist/ffmpeg-core.wasm",
+    "./convert-worker.js": "./example/convert-worker.js"
+  },
+  "files": [
+    "dist",
+    "example",
+    "licenses",
+    "build.sh"
+  ],
+  "scripts": {
+    "prepare": "node unpack.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SubController-LLC/ffmpeg-audio-wasm.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "keywords": ["ffmpeg", "webassembly", "wasm", "audio", "browser"]
+}
