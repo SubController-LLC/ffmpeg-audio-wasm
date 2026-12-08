@@ -1,0 +1,24 @@
+{
+  "volume": {
+    "fixture": "stereo.wav",
+    "format": [
+      1,
+      1,
+      24000,
+      16
+    ],
+    "bytes": 48000,
+    "hash": "b680e233238fc4fb8f7fee2afb69eebd510eb88b899803f932ba1435ded3bc94"
+  },
+  "echo": {
+    "fixture": "phone.mp4",
+    "format": [
+      1,
+      1,
+      24000,
+      16
+    ],
+    "bytes": 52032,
+    "hash": "cc6028ced1764ded8d64326526d9a57ea4724b292ce8538c38524214de66d0f5"
+  }
+}

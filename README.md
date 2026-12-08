@@ -1,8 +1,118 @@
-# Audio-only FFmpeg for the browser
+# Generate an audio FFmpeg Wasm package for your app
 
-Extract the audio track from a phone video, convert a browser recording to WAV, or normalize loudness locally. This single-threaded ffmpeg.wasm core includes audio decoders, filters and WAV output. It runs inside a browser worker without cross-origin isolation.
+Scan the FFmpeg commands in your JavaScript or TypeScript app and compile a standalone npm package with the demuxers, encoders and filters those commands need. The generated package runs in a browser worker. Planning needs Node.js 18+; compilation uses Docker or a local Emscripten toolchain.
 
-The JavaScript and Wasm together take **1.53 MB at Brotli quality 9**. The original general-purpose core measured 8.40 MB under the same compression settings. Actual network transfer depends on your server’s compression settings.
+```sh
+npx @subcontroller/ffmpeg-audio-wasm generate ./src --out ./generated/audio-core
+npm install ./generated/audio-core
+```
+
+For example, an MP4-to-WAV command using `-af aecho=0.8:0.9:60:0.4` selects the MOV/MP4 demuxer, the echo filter and PCM WAV output. Input decoders stay broad to handle user uploads. Add `--input-codecs aac` when the application guarantees AAC input. For commands assembled at runtime the plan reports unresolved dependencies so you can declare them explicitly.
+
+[Run the volume and echo test apps](verification/generator/README.md) to see how changing application code changes the resulting package.
+
+## Dynamic core generator CLI
+
+Generate a custom audio-only FFmpeg WebAssembly core and standalone installable npm package for **any** JS/TS application — without relying on hardcoded profiles.
+
+The CLI recursively scans an arbitrary app directory (or file list) for FFmpeg call sites (`@ffmpeg/ffmpeg`, `@subcontroller/ffmpeg-audio-wasm` / `createCore().exec(...)`, custom wrapper helpers, `child_process` FFmpeg calls, `FS.writeFile`, `accept` attributes, MIME literals, and `MediaRecorder`), derives required FFmpeg components (`protocols`, `demuxers`, `muxers`, `encoders`, `decoders`, `parsers`, `filters`), and compiles a reproducible core using generated `./configure` flags inside the pinned Emscripten container.
+
+### Two-stage workflow (plan-only -> plan-to-build)
+
+Separating planning from compilation lets you inspect and verify `plan.json` locally or in CI without Docker, then run the reproducible build on a Docker or Emscripten GitHub Actions runner:
+
+```sh
+# 1. Plan-only (no Docker required): scan app and write plan.json + configure-flags.txt
+npx @subcontroller/ffmpeg-audio-wasm plan ./path/to/my-app --out ./generated-core
+
+# Or print the machine-readable plan directly to stdout
+npx @subcontroller/ffmpeg-audio-wasm plan ./path/to/my-app --json > plan.json
+
+# 2. Plan-to-build (Docker or inside emscripten/emsdk container): compile Wasm + standalone npm package
+npx @subcontroller/ffmpeg-audio-wasm build --plan ./generated-core/plan.json --out ./generated-core
+```
+
+You can also run both steps in one command (`generate`), or stop after planning with `--plan-only`:
+
+```sh
+npx @subcontroller/ffmpeg-audio-wasm generate ./path/to/my-app --out ./generated-core
+npx @subcontroller/ffmpeg-audio-wasm generate ./path/to/my-app --out ./generated-core --plan-only
+```
+
+### Runtime selection (`--runtime` / `--in-container`)
+
+- `--runtime auto` (default): runs `build.sh` directly when `emcc` or `/emsdk/emsdk_env.sh` is present (e.g. a GitHub Actions job with `container: emscripten/emsdk:3.1.40@...`); otherwise invokes `docker run --rm --platform linux/amd64 ...` with the pinned Emscripten image.
+- `--runtime docker`: always build inside the pinned Emscripten Docker container.
+- `--in-container` (alias for `--runtime local`): invoke `build.sh --flags-file ...` directly inside an Emscripten container or CI runner.
+- `--dry-run`: writes the standalone package scaffold (`package.json`, `plan.json`, `configure-flags.txt`, `licenses/`, `example/`, `README.md`) and prints the exact build command without running Docker/Emscripten.
+- Safety: the scanner never executes project code, refuses to overwrite non-empty user directories or target source directories (unless `--force` is passed for a non-overlapping directory), and does not write partial plan files when unresolved dynamic-expression errors occur.
+
+You can also pass a generated plan or flags file directly to [build.sh](build.sh) (independent of named profiles):
+
+```sh
+bash build.sh --plan ./plan.json --print-flags
+bash build.sh --flags-file ./configure-flags.txt --print-flags
+bash build.sh --plan ./plan.json ./dist
+```
+
+### Broad default input coverage vs explicit narrowing
+
+- **Input decoders & parsers:** By default (`inputCodecPolicy: "broad"`), the generator includes the full native LGPL audio decoder suite (`pcm_*`, `adpcm_*`, `aac`, `alac`, `mp3`, `opus`, `vorbis`, `flac`, `ac3`, `eac3`, legacy RIFF/WAVE/AIFF/QuickTime codecs) and their required parsers so unknown user uploads do not silently fail. Pass `--input-codecs <csv>` (e.g. `--input-codecs aac,opus,pcm`) to narrow decoders and automatically retain only their parser dependencies.
+- **Input demuxers:** Derived from static `-i` extensions, `-f` input flags, `writeFile(...)` filenames, `accept="..."` attributes, MIME strings, and `MediaRecorder`. When any input path is dynamic or extensionless (e.g. `-i inputFileName`), the generator conservatively includes broad default audio demuxers unless explicitly narrowed with `--demuxers <csv>`.
+
+### Conservative handling of unknown dynamic expressions
+
+Static builders such as template literals with numeric parameters (`` `loudnorm=I=${target}` ``), local array builders (`filters.push(...)` + `.join(',')`), ternaries, object codec maps, and cross-file wrapper helpers are resolved automatically.
+
+When an FFmpeg filter graph, encoder, muxer, or command array cannot be statically determined, the planner emits actionable `file:line:col` diagnostics and exits non-zero by default rather than silently producing a broken core. Resolve dynamic call sites explicitly via CLI flags or a `--manifest` JSON file:
+
+```sh
+npx @subcontroller/ffmpeg-audio-wasm plan ./path/to/my-app \
+  --filters loudnorm,acompressor,alimiter \
+  --encoders pcm_s16le,pcm_s24le \
+  --muxers wav,null \
+  --plan-out ./plan.json
+```
+
+Or pass `--manifest ffmpeg-core.manifest.json`:
+
+```json
+{
+  "packageName": "@myorg/my-app-ffmpeg-core",
+  "packageVersion": "0.1.0",
+  "inputCodecs": "aac,opus,pcm",
+  "declarations": {
+    "filters": ["loudnorm", "equalizer"],
+    "muxers": ["wav"],
+    "encoders": ["pcm_s16le"]
+  }
+}
+```
+
+Use `--allow-dynamic` to downgrade unresolved dynamic-expression errors to warnings while preserving all diagnostics in `plan.json`.
+
+### Standalone package output layout
+
+`build` / `generate` writes a self-contained, zero-dependency, LGPL-compliant ESM npm package ready for `npm install ./generated-core` or `npm pack`:
+
+```text
+generated-core/
+  package.json          # Exports ".", "./ffmpeg-core.esm.js", "./ffmpeg-core.wasm", "./plan.json"
+  plan.json             # Machine-readable plan (schemaVersion 1, sha256 fingerprint, diagnostics)
+  configure-flags.txt   # Exact generated --enable-* configure flags
+  README.md             # Generated summary of included components & toolchain pins
+  LICENSE               # LGPL-2.1-or-later
+  licenses/             # Third-party notices and upstream license texts
+  example/convert-worker.js
+  dist/
+    ffmpeg-core.esm.js
+    ffmpeg-core.wasm
+    build-info.json     # Output artifact byte sizes and SHA-256 checksums
+```
+
+## Prebuilt core
+
+The package also includes the shared Fire Lit audio core for existing integrations.
 
 ## Install with npm
 
@@ -10,7 +120,7 @@ The JavaScript and Wasm together take **1.53 MB at Brotli quality 9**. The origi
 npm install @subcontroller/ffmpeg-audio-wasm
 ```
 
-To install the tagged GitHub version directly, run `npm install github:SubController-LLC/ffmpeg-audio-wasm#v0.2.0`.
+To install the tagged GitHub version directly, run `npm install github:SubController-LLC/ffmpeg-audio-wasm#v0.3.0`.
 
 To use the core without a bundler, copy the installed worker and both runtime assets into your public directory:
 

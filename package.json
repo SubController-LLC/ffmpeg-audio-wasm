@@ -1,16 +1,24 @@
 {
   "name": "@subcontroller/ffmpeg-audio-wasm",
-  "version": "0.2.0",
-  "description": "Audio-only FFmpeg WebAssembly core for browser workers, with decoding, filters and PCM WAV output",
+  "version": "0.3.0",
+  "description": "Generate a custom browser FFmpeg WebAssembly package from the audio commands in your JavaScript or TypeScript app",
   "author": "SubController LLC",
   "license": "LGPL-2.1-or-later",
   "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "ffmpeg-audio-wasm": "./bin/ffmpeg-audio-wasm.mjs"
+  },
   "exports": {
     ".": "./dist/ffmpeg-core.esm.js",
     "./ffmpeg-core.wasm": "./dist/ffmpeg-core.wasm",
     "./convert-worker.js": "./example/convert-worker.js"
   },
   "files": [
+    "bin",
+    "src",
     "dist",
     "example",
     "licenses",
@@ -20,7 +28,7 @@
   ],
   "scripts": {
     "prepare": "node unpack.mjs",
-    "test": "node --test profiles.test.mjs"
+    "test": "node --test profiles.test.mjs generator.test.mjs"
   },
   "repository": {
     "type": "git",
