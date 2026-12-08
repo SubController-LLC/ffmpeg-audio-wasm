@@ -14,10 +14,13 @@
     "dist",
     "example",
     "licenses",
-    "build.sh"
+    "build.sh",
+    "profiles.mjs",
+    "analyze-profiles.mjs"
   ],
   "scripts": {
-    "prepare": "node unpack.mjs"
+    "prepare": "node unpack.mjs",
+    "test": "node --test profiles.test.mjs"
   },
   "repository": {
     "type": "git",

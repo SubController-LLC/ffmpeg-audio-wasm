@@ -1,18 +1,29 @@
 #!/usr/bin/env bash
-# Build the optimized, single-threaded, audio-only LGPL ffmpeg.wasm core shared by
-# Fire Lit AI Mastering and Voice Clone.
+# Build the optimized, single-threaded, audio-only LGPL ffmpeg.wasm core for
+# Fire Lit AI (shared default, mastering, or voice-clone profile).
 #
 # Intended to run INSIDE the official Linux AMD64 Emscripten SDK 3.1.40 container:
 #   emscripten/emsdk:3.1.40@sha256:c1e807a6e03ac5bd5b37bae2ace3c46c08579e2ddeb951037a3b8dac7067f2cc
 #
 # Usage:
-#   bash build.sh <output-dir>
+#   bash build.sh [--profile <shared|mastering|voice-clone>] [--input-codecs <csv>] <output-dir>
+#   bash build.sh --list-profiles
+#   bash build.sh --list-input-codecs
+#   bash build.sh --print-flags [--profile <shared|mastering|voice-clone>] [--input-codecs <csv>]
+#
+# Environment variables:
+#   FFMPEG_PROFILE       Profile to build when --profile is omitted (default: shared)
+#   FFMPEG_INPUT_CODECS  Opt-in comma-separated input decoder allowlist when --input-codecs is omitted
+#   OUT_DIR              Output directory when positional <output-dir> is omitted
 #
 # Outputs:
 #   <output-dir>/ffmpeg-core.esm.js
 #   <output-dir>/ffmpeg-core.wasm
 
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly PROFILES_SCRIPT="${SCRIPT_DIR}/profiles.mjs"
 
 # Pinned upstream commits
 readonly FFMPEG_WASM_COMMIT="71aa99d37c02a7b4c435275ca9ef50e612f6efa1"
@@ -22,9 +33,207 @@ readonly EMSDK_IMAGE="emscripten/emsdk:3.1.40@sha256:c1e807a6e03ac5bd5b37bae2ace
 readonly FFMPEG_WASM_ARCHIVE_URL="https://codeload.github.com/ffmpegwasm/ffmpeg.wasm/tar.gz/${FFMPEG_WASM_COMMIT}"
 readonly FFMPEG_ARCHIVE_URL="https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/${FFMPEG_COMMIT}"
 
-OUT_DIR="${1:-${OUT_DIR:-}}"
+usage() {
+  cat >&2 <<EOF
+Usage:
+  $0 [--profile <shared|mastering|voice-clone>] [--input-codecs <csv>] <output-dir>
+  $0 --list-profiles
+  $0 --list-input-codecs
+  $0 --print-flags [--profile <shared|mastering|voice-clone>] [--input-codecs <csv>]
+
+Options:
+  --profile <name>        Select build profile (default: \${FFMPEG_PROFILE:-shared})
+  --input-codecs <csv>    Opt-in allowlist of native audio decoders/families (e.g. aac,alac)
+                          Independent of output/profile; preserves required parser deps
+  --list-profiles         List available profiles and component counts
+  --list-input-codecs     List supported --input-codecs decoders, wildcards, and families
+  --print-flags           Print resolved FFmpeg ./configure flags and exit
+  -h, --help              Show this help
+EOF
+}
+
+PROFILE="${FFMPEG_PROFILE:-shared}"
+INPUT_CODECS_SET=0
+INPUT_CODECS=""
+if [[ -n "${FFMPEG_INPUT_CODECS+x}" ]]; then
+  INPUT_CODECS_SET=1
+  INPUT_CODECS="$FFMPEG_INPUT_CODECS"
+fi
+OUT_DIR="${OUT_DIR:-}"
+ACTION="build"
+POSITIONAL_OUT_SET=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --profile)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --profile requires a value." >&2
+        usage
+        exit 1
+      fi
+      PROFILE="$2"
+      shift 2
+      ;;
+    --profile=*)
+      PROFILE="${1#*=}"
+      shift
+      ;;
+    --input-codecs)
+      if [[ $# -lt 2 ]]; then
+        echo "Error: --input-codecs requires a non-empty value." >&2
+        usage
+        exit 1
+      fi
+      INPUT_CODECS_SET=1
+      INPUT_CODECS="$2"
+      shift 2
+      ;;
+    --input-codecs=*)
+      INPUT_CODECS_SET=1
+      INPUT_CODECS="${1#*=}"
+      shift
+      ;;
+    --list-profiles)
+      ACTION="list-profiles"
+      shift
+      ;;
+    --list-input-codecs)
+      ACTION="list-input-codecs"
+      shift
+      ;;
+    --print-flags)
+      ACTION="print-flags"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      while [[ $# -gt 0 ]]; do
+        if [[ "$POSITIONAL_OUT_SET" -eq 1 ]]; then
+          echo "Error: unexpected argument '$1'." >&2
+          usage
+          exit 1
+        fi
+        OUT_DIR="$1"
+        POSITIONAL_OUT_SET=1
+        shift
+      done
+      ;;
+    -*)
+      echo "Error: unknown option '$1'." >&2
+      usage
+      exit 1
+      ;;
+    *)
+      if [[ "$POSITIONAL_OUT_SET" -eq 1 ]]; then
+        echo "Error: unexpected argument '$1'." >&2
+        usage
+        exit 1
+      fi
+      OUT_DIR="$1"
+      POSITIONAL_OUT_SET=1
+      shift
+      ;;
+  esac
+done
+
+if [[ ! -f "$PROFILES_SCRIPT" ]]; then
+  echo "Error: missing profile definitions at ${PROFILES_SCRIPT}." >&2
+  exit 1
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "Error: required tool 'node' not found in PATH." >&2
+  exit 1
+fi
+
+if [[ "$ACTION" == "list-profiles" ]]; then
+  if [[ "$INPUT_CODECS_SET" -eq 1 ]]; then
+    node "$PROFILES_SCRIPT" list "--input-codecs=${INPUT_CODECS}"
+  else
+    node "$PROFILES_SCRIPT" list
+  fi
+  exit 0
+fi
+
+if [[ "$ACTION" == "list-input-codecs" ]]; then
+  node "$PROFILES_SCRIPT" codecs
+  exit 0
+fi
+
+# Resolve profile-specific --enable-* flags deterministically from profiles.mjs.
+if [[ "$INPUT_CODECS_SET" -eq 1 ]]; then
+  PROFILE_FLAGS_RAW="$(node "$PROFILES_SCRIPT" flags "$PROFILE" "--input-codecs=${INPUT_CODECS}")"
+else
+  PROFILE_FLAGS_RAW="$(node "$PROFILES_SCRIPT" flags "$PROFILE")"
+fi
+PROFILE_FLAGS=()
+while IFS= read -r flag; do
+  if [[ -n "$flag" ]]; then
+    PROFILE_FLAGS+=("$flag")
+  fi
+done <<< "$PROFILE_FLAGS_RAW"
+
+# Match upstream ffmpeg.wasm production single-threaded compiler flags.
+EXTRA_CFLAGS="${EXTRA_CFLAGS:--O3 -msimd128}"
+CFLAGS_STR="${CFLAGS:-} ${EXTRA_CFLAGS}"
+CFLAGS_STR="${CFLAGS_STR# }"
+CXXFLAGS_STR="${CXXFLAGS:-$CFLAGS_STR}"
+LDFLAGS_STR="${LDFLAGS:-} ${CFLAGS_STR} ${EXTRA_LDFLAGS:-}"
+
+FFMPEG_CONF_FLAGS=(
+  # Cross-compilation & Emscripten toolchain (matches upstream build/ffmpeg.sh)
+  --target-os=none
+  --arch=x86_32
+  --enable-cross-compile
+  --disable-asm
+  --disable-stripping
+  --disable-programs
+  --disable-doc
+  --disable-debug
+  --disable-runtime-cpudetect
+  --disable-autodetect
+  --nm=emnm
+  --ar=emar
+  --ranlib=emranlib
+  --cc=emcc
+  --cxx=em++
+  --objcc=emcc
+  --dep-cc=emcc
+  --extra-cflags="$CFLAGS_STR"
+  --extra-cxxflags="$CXXFLAGS_STR"
+
+  # Single-threaded build (no SharedArrayBuffer / COOP-COEP required)
+  --disable-pthreads
+  --disable-w32threads
+  --disable-os2threads
+
+  # Strip all unused subsystems, external libs, and GPL/video libraries
+  --disable-everything
+  --disable-avdevice
+  --disable-postproc
+  --disable-network
+  --disable-iconv
+  --disable-zlib
+  --disable-bzlib
+  --disable-lzma
+  --disable-sdl2
+  --disable-vulkan
+
+  # Selected profile components (protocols, demuxers, muxers, encoders, decoders, parsers, filters)
+  "${PROFILE_FLAGS[@]}"
+)
+
+if [[ "$ACTION" == "print-flags" ]]; then
+  printf '%s\n' "${FFMPEG_CONF_FLAGS[@]}"
+  exit 0
+fi
+
 if [[ -z "$OUT_DIR" ]]; then
-  echo "Usage: $0 <output-dir>" >&2
+  usage
   exit 1
 fi
 
@@ -48,7 +257,12 @@ for cmd in curl tar make node emconfigure emmake emcc; do
   fi
 done
 
-echo "==> Emscripten toolchain:"
+PROFILE_LABEL="${PROFILE}"
+if [[ "$INPUT_CODECS_SET" -eq 1 ]]; then
+  PROFILE_LABEL="${PROFILE}, input-codecs: ${INPUT_CODECS}"
+fi
+
+echo "==> Emscripten toolchain (profile: ${PROFILE_LABEL}):"
 emcc --version
 
 WORK_DIR="$(mktemp -d /tmp/firelit-ffmpeg-build.XXXXXX)"
@@ -102,140 +316,11 @@ for required in \
   fi
 done
 
-# Match upstream ffmpeg.wasm production single-threaded compiler flags.
-EXTRA_CFLAGS="${EXTRA_CFLAGS:--O3 -msimd128}"
-CFLAGS_STR="${CFLAGS:-} ${EXTRA_CFLAGS}"
-CFLAGS_STR="${CFLAGS_STR# }"
-CXXFLAGS_STR="${CXXFLAGS:-$CFLAGS_STR}"
-LDFLAGS_STR="${LDFLAGS:-} ${CFLAGS_STR} ${EXTRA_LDFLAGS:-}"
-
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
 cd "$FFMPEG_DIR"
 
-echo "==> Configuring FFmpeg (audio-only native LGPL, single-threaded)..."
-FFMPEG_CONF_FLAGS=(
-  # Cross-compilation & Emscripten toolchain (matches upstream build/ffmpeg.sh)
-  --target-os=none
-  --arch=x86_32
-  --enable-cross-compile
-  --disable-asm
-  --disable-stripping
-  --disable-programs
-  --disable-doc
-  --disable-debug
-  --disable-runtime-cpudetect
-  --disable-autodetect
-  --nm=emnm
-  --ar=emar
-  --ranlib=emranlib
-  --cc=emcc
-  --cxx=em++
-  --objcc=emcc
-  --dep-cc=emcc
-  --extra-cflags="$CFLAGS_STR"
-  --extra-cxxflags="$CXXFLAGS_STR"
-
-  # Single-threaded build (no SharedArrayBuffer / COOP-COEP required)
-  --disable-pthreads
-  --disable-w32threads
-  --disable-os2threads
-
-  # Strip all unused subsystems, external libs, and GPL/video libraries
-  --disable-everything
-  --disable-avdevice
-  --disable-postproc
-  --disable-network
-  --disable-iconv
-  --disable-zlib
-  --disable-bzlib
-  --disable-lzma
-  --disable-sdl2
-  --disable-vulkan
-
-  # MEMFS file I/O (+ pipe safety)
-  --enable-protocol=file
-  --enable-protocol=pipe
-
-  # Demuxers for Mastering (WAV/AIFF) and Voice Clone (recordings + uploads)
-  --enable-demuxer=wav
-  --enable-demuxer=w64
-  --enable-demuxer=aiff
-  --enable-demuxer=caf
-  --enable-demuxer=matroska
-  --enable-demuxer=mov
-  --enable-demuxer=mp3
-  --enable-demuxer=ogg
-  --enable-demuxer=flac
-  --enable-demuxer=aac
-
-  # Muxers: WAV output (Mastering + Voice Clone) and null sink (Mastering pass 1)
-  --enable-muxer=wav
-  --enable-muxer=null
-
-  # Encoders: PCM WAV output (pcm_s16le is default for wav & null muxers)
-  --enable-encoder=pcm_s16le
-  --enable-encoder=pcm_s24le
-  --enable-encoder=pcm_s32le
-  --enable-encoder=pcm_f32le
-
-  # Native LGPL audio decoders (no external libraries)
-  --enable-decoder='pcm_*'
-  --enable-decoder='adpcm_*'
-  --enable-decoder=opus
-  --enable-decoder=vorbis
-  --enable-decoder=flac
-  --enable-decoder=aac
-  --enable-decoder=aac_latm
-  --enable-decoder=alac
-  --enable-decoder=mp3
-  --enable-decoder=mp3float
-  --enable-decoder=mp3adu
-  --enable-decoder=mp3adufloat
-  --enable-decoder=mp3on4
-  --enable-decoder=mp3on4float
-  --enable-decoder=mp2
-  --enable-decoder=mp2float
-  --enable-decoder=mp1
-  --enable-decoder=mp1float
-  --enable-decoder=ac3
-  --enable-decoder=eac3
-  --enable-decoder=gsm
-  --enable-decoder=gsm_ms
-  # Additional audio codecs permitted inside RIFF/WAVE, AIFF-C and QuickTime.
-  --enable-decoder=acelp_kelvin,amrnb,amrwb,atrac3,dca,dfpwm,dvaudio,evrc,g723_1,g729
-  --enable-decoder=iac,ilbc,imc,mace3,mace6,metasound,msnsiren,nellymoser,on2avc
-  --enable-decoder=qcelp,qdm2,qdmc,sdx2_dpcm,sipr,sonic,speex,truehd,truespeech
-  --enable-decoder=wmalossless,wmapro,wmav1,wmav2,wmavoice,xan_dpcm,xma1,xma2
-
-  # Native audio parsers
-  --enable-parser=aac
-  --enable-parser=aac_latm
-  --enable-parser=ac3
-  --enable-parser=flac
-  --enable-parser=gsm
-  --enable-parser=mpegaudio
-  --enable-parser=dca,g729,mlp
-  --enable-parser=opus
-  --enable-parser=vorbis
-
-  # Audio filters: Mastering chain + Voice Clone trim/resample + FFmpeg auto-inserted graph filters
-  --enable-filter=abuffer
-  --enable-filter=abuffersink
-  --enable-filter=aformat
-  --enable-filter=aresample
-  --enable-filter=atrim
-  --enable-filter=anull
-  --enable-filter=afifo
-  --enable-filter=asetnsamples
-  --enable-filter=highpass
-  --enable-filter=equalizer
-  --enable-filter=acompressor
-  --enable-filter=loudnorm
-  --enable-filter=volume
-  --enable-filter=alimiter
-)
-
+echo "==> Configuring FFmpeg (profile: ${PROFILE_LABEL}, audio-only native LGPL, single-threaded)..."
 emconfigure ./configure "${FFMPEG_CONF_FLAGS[@]}"
 
 echo "==> Building FFmpeg static libraries with -j${JOBS}..."

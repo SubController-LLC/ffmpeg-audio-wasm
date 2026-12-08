@@ -1,0 +1,102 @@
+{
+  "voice/stereo.wav": {
+    "format": [
+      1,
+      1,
+      24000,
+      16
+    ],
+    "bytes": 28800,
+    "sha256": "3d0d9931c3df5c993ccbaa01f33a74801060e7ba4af0f522c5d961b1eebdd43f"
+  },
+  "master/stereo.wav": {
+    "format": [
+      1,
+      2,
+      48000,
+      16
+    ],
+    "bytes": 192000,
+    "sha256": "14d7ee5d7ee4a3956237a28a390d2a218d4831c81e3db32f54c27457ef2418cc"
+  },
+  "voice/pcm24.wav": {
+    "format": [
+      1,
+      1,
+      24000,
+      16
+    ],
+    "bytes": 28800,
+    "sha256": "27b395c17fdee7e6202e07aa737f0557ab42e362043ffe4d475c0488bd541bf0"
+  },
+  "master/pcm24.wav": {
+    "format": [
+      1,
+      2,
+      48000,
+      16
+    ],
+    "bytes": 192000,
+    "sha256": "f5d6410f0db90b6fa30a650f9c2bcbcdb8331d0fdc45a2ca68e29b3fdb100c69"
+  },
+  "voice/silence.wav": {
+    "format": [
+      1,
+      1,
+      24000,
+      16
+    ],
+    "bytes": 28800,
+    "sha256": "19a9b0eb3572bcbee480f15089a756416b5ec8619f8f95fc78658f727be4fbf9"
+  },
+  "master/silence.wav": {
+    "format": [
+      1,
+      2,
+      48000,
+      16
+    ],
+    "bytes": 192000,
+    "sha256": "ea0787f65f73b0013d03b359490e3125211b28ad5c1502ffb1544c0ded4192f5"
+  },
+  "voice/legacy.wav": {
+    "format": [
+      1,
+      1,
+      24000,
+      16
+    ],
+    "bytes": 28800,
+    "sha256": "a9c514e86733d79966c35036e1948a1a0a3567484acc93940ed968f6d6e39771"
+  },
+  "master/legacy.wav": {
+    "format": [
+      1,
+      2,
+      48000,
+      16
+    ],
+    "bytes": 195264,
+    "sha256": "b216957a46ad07fa3c3c46d1b2b5ce75d2b5af6b2b26f318e22d4ebb735661dd"
+  },
+  "voice/recording.webm": {
+    "format": [
+      1,
+      1,
+      24000,
+      16
+    ],
+    "bytes": 28800,
+    "sha256": "32f6f028bec30af1d87120c729ae0344897b467ace066caeb793adb4271c60f8"
+  },
+  "voice/phone.mp4": {
+    "format": [
+      1,
+      1,
+      24000,
+      16
+    ],
+    "bytes": 28800,
+    "sha256": "793dcef65871dbfcaab63c69e394ba1f19114d643e7804f6a8c7c58b4790a5a0"
+  }
+}

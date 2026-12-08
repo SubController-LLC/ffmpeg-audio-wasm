@@ -42,17 +42,69 @@ worker.postMessage(fileInput.files[0]);
 
 ## Included formats
 
-Inputs include WAV, AIFF, MP3, FLAC, Ogg, WebM and MP4/MOV audio. Support depends on the codec inside the container. Outputs include PCM WAV (16-bit, 24-bit, 32-bit integer or float) and the null sink for analysis. Filters include loudnorm, equalizer, acompressor, highpass, alimiter, volume, atrim and resampling. MP3 and AAC are supported for decoding only. See the component list in [build.sh](build.sh) for the full profile.
+Inputs include WAV, AIFF, MP3, FLAC, Ogg, WebM and MP4/MOV audio (including legacy RIFF/WAVE, AIFF-C and QuickTime codecs). Support depends on the codec inside the container. Outputs include PCM WAV (16-bit, 24-bit, 32-bit integer or float) and the null sink for analysis. Filters include loudnorm, equalizer, acompressor, highpass, alimiter, volume, atrim and resampling. MP3 and AAC are supported for decoding only. See [profiles.mjs](profiles.mjs) for the full component lists.
 
-## Rebuild or customize
+## Build profiles
 
-Edit the enable flags in [build.sh](build.sh) to change the included codecs, containers or filters. Run this from the repository root:
+[build.sh](build.sh) supports three reproducible profiles defined in [profiles.mjs](profiles.mjs):
+
+- `shared` (default): union of `mastering` and `voice-clone`; matches the default prebuilt core.
+- `mastering`: Fire Lit AI Mastering — WAV/AIFF containers (with legacy RIFF/WAVE and AIFF-C codecs), `wav` + `null` muxers, PCM WAV encoders, and the mastering filter chain (`highpass`, `equalizer`, `acompressor`, `loudnorm`, `volume`, `alimiter`).
+- `voice-clone`: Fire Lit AI Voice Clone — browser recordings and audio/video uploads (`wav`, `w64`, `aiff`, `caf`, `matroska`, `mov`, `mp3`, `ogg`, `flac`, `aac` + legacy codecs), `wav` muxer, `pcm_s16le` encoder, and trim/resample graph filters without mastering DSP.
+
+Select a profile with `--profile <name>` or `FFMPEG_PROFILE=<name>` (omitting both builds `shared`):
 
 ```sh
+# Inspect available profiles or resolved ./configure flags locally
+bash build.sh --list-profiles
+bash build.sh --print-flags --profile mastering
+
+# Build the default shared core inside the pinned Emscripten container
 docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
   emscripten/emsdk:3.1.40@sha256:c1e807a6e03ac5bd5b37bae2ace3c46c08579e2ddeb951037a3b8dac7067f2cc \
   bash build.sh /work/dist
+
+# Build a specialized profile (mastering or voice-clone)
+docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
+  emscripten/emsdk:3.1.40@sha256:c1e807a6e03ac5bd5b37bae2ace3c46c08579e2ddeb951037a3b8dac7067f2cc \
+  bash build.sh --profile voice-clone /work/dist-voice
 ```
+
+### Opt-in input codec allowlist (`--input-codecs`)
+
+By default each profile keeps the input codecs used by its supported containers. The voice-clone and shared profiles include both AAC and ALAC in MP4/MOV. The mastering profile accepts WAV and AIFF/AIFF-C. To build a smaller core with an explicit allowlist of native audio decoders, pass `--input-codecs <csv>` (or `FFMPEG_INPUT_CODECS=<csv>`). It applies independently of the selected profile's demuxers, muxers, encoders, and filters, and automatically retains only the parser dependencies needed by the chosen decoders:
+
+```sh
+# Example: voice-clone build narrowed to AAC input decoding (+ aac parser, PCM WAV output intact)
+docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work \
+  emscripten/emsdk:3.1.40@sha256:c1e807a6e03ac5bd5b37bae2ace3c46c08579e2ddeb951037a3b8dac7067f2cc \
+  bash build.sh --profile voice-clone --input-codecs aac /work/dist-voice-aac
+
+# Inspect supported decoders, wildcards, families, or resolved flags
+bash build.sh --list-input-codecs
+bash build.sh --print-flags --profile voice-clone --input-codecs aac,alac
+```
+
+Allowed `--input-codecs` tokens (comma-separated, non-empty):
+
+- Exact native LGPL audio decoder names (e.g. `aac`, `alac`, `mp3`, `opus`, `vorbis`, `flac`, `pcm_s16le`, `adpcm_ima_wav`, `wmav2`, `amrnb`, `mace3`).
+- Supported wildcards: `pcm_*`, `adpcm_*`.
+- Documented families: `pcm` (`pcm_*`), `adpcm` (`adpcm_*`), `amr` (`amrnb`, `amrwb`), `mace` (`mace3`, `mace6`), `mpeg` (`mp1*`, `mp2*`, `mp3*`), `wma` (`wmalossless`, `wmapro`, `wmav1`, `wmav2`, `wmavoice`).
+
+Unknown names, unsupported wildcards (such as `*` or `aac*`), and empty values are rejected.
+
+Edit [profiles.mjs](profiles.mjs) to adjust components for a profile. To verify profile coverage against source commands and probed audio fixtures, run [analyze-profiles.mjs](analyze-profiles.mjs):
+
+```sh
+node analyze-profiles.mjs \
+  --repo /path/to/fire-lit-ai-hp --ref origin/main \
+  --fixtures /path/to/fixtures \
+  --check
+```
+
+Source analysis reports the FFmpeg features it can identify in command arguments and source literals. Dynamic commands and the codecs in future uploads still require an explicit input policy and representative fixtures. The analyzer checks the selected build profile; a scan alone does not change its decoder list.
+
+See [browser PCM verification](verification/README.md) to check synthetic audio against the published core.
 
 ## License
 

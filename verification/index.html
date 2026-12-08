@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Audio core PCM verification</title>
+<h1>Audio core PCM verification</h1>
+<pre id="status">Running…</pre>
+<script type="module">
+const params = new URLSearchParams(location.search);
+const profile = params.get('profile') || 'shared';
+const core = new URL(params.get('core') || '../dist/ffmpeg-core.esm.js', location.href);
+const status = document.querySelector('#status');
+try {
+  if (!['mastering', 'voice-clone', 'shared'].includes(profile) || core.origin !== location.origin) throw Error('Invalid profile or core URL');
+  const worker = new Worker('./parity-worker.js', {type: 'module'});
+  let results;
+  try {
+    results = await new Promise((resolve, reject) => {
+      worker.onerror = e => reject(Error(e.message));
+      worker.onmessage = ({data}) => data.error ? reject(Error(data.error)) : resolve(data.results);
+      worker.postMessage({coreURL: core.href, profile});
+    });
+  } finally {
+    worker.terminate();
+  }
+  const response = await fetch('./expected.json');
+  if (!response.ok) throw Error('Missing reference hashes');
+  const expected = await response.json();
+  const cases = Object.keys(expected).filter(k => profile === 'shared' || k.startsWith(profile === 'mastering' ? 'master/' : 'voice/'));
+  for (const key of cases) {
+    if (JSON.stringify(expected[key]) !== JSON.stringify(results[key])) throw Error('PCM mismatch for ' + key);
+  }
+  if (Object.keys(results).length !== cases.length || !cases.length) throw Error('Unexpected case count');
+  status.textContent = 'PASS: ' + cases.length + ' matching PCM outputs';
+} catch (error) { status.textContent = 'FAIL: ' + error.message; }
+</script></html>
